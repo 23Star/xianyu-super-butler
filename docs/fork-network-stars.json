@@ -1,14 +1,14 @@
 {
   "repository": "23Star/xianyu-super-butler",
-  "main_stars": 1554,
-  "fork_count": 870,
+  "main_stars": 1556,
+  "fork_count": 869,
   "starred_fork_count": 22,
-  "fork_stars": 2444,
-  "total_stars": 3998,
+  "fork_stars": 2445,
+  "total_stars": 4001,
   "top_forks": [
     {
       "repository": "Mxucc/xianyu-super-butler",
-      "stars": 2421,
+      "stars": 2422,
       "url": "https://github.com/Mxucc/xianyu-super-butler"
     },
     {
@@ -32,5 +32,5 @@
       "url": "https://github.com/Elichenx/xianyu-super-butler"
     }
   ],
-  "updated_at": "2026-12-03 07:42"
+  "updated_at": "2026-12-04 08:00"
 }
