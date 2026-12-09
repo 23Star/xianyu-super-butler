@@ -1,20 +1,25 @@
 {
   "repository": "23Star/xianyu-super-butler",
-  "main_stars": 1588,
+  "main_stars": 1589,
   "fork_count": 876,
   "starred_fork_count": 23,
-  "fork_stars": 2484,
-  "total_stars": 4072,
+  "fork_stars": 2486,
+  "total_stars": 4075,
   "top_forks": [
     {
       "repository": "Mxucc/xianyu-super-butler",
-      "stars": 2460,
+      "stars": 2461,
       "url": "https://github.com/Mxucc/xianyu-super-butler"
     },
     {
       "repository": "adzcsx2/xianyu-seller",
       "stars": 2,
       "url": "https://github.com/adzcsx2/xianyu-seller"
+    },
+    {
+      "repository": "liangdabiao/xianyu-super-butler",
+      "stars": 2,
+      "url": "https://github.com/liangdabiao/xianyu-super-butler"
     },
     {
       "repository": "szhadmin/xianyu-super-butler",
@@ -25,12 +30,7 @@
       "repository": "Davyricardo/xianyu-super-butler",
       "stars": 1,
       "url": "https://github.com/Davyricardo/xianyu-super-butler"
-    },
-    {
-      "repository": "Elichenx/xianyu-super-butler",
-      "stars": 1,
-      "url": "https://github.com/Elichenx/xianyu-super-butler"
     }
   ],
-  "updated_at": "2026-12-08 18:41"
+  "updated_at": "2026-12-09 11:37"
 }
