@@ -2583,6 +2583,45 @@ class XianyuSliderStealth:
             import traceback
             logger.debug(f"【{self.pure_user_id}】错误堆栈: {traceback.format_exc()}")
             return False
+
+    def _has_login_cookie(self, context, baseline: Optional[dict] = None) -> bool:
+        """Cookie 中是否出现了本次登录写入的登录态（unb）。
+
+        人脸/扫码验证在手机端完成后，服务端这里的登录页不一定会刷新 DOM，
+        只靠 _check_login_success_by_element 会一直判失败；而 Cookie 里写入
+        unb 就是登录成功的可靠信号（扫码登录流程 qr_login 也是这么判的）。
+
+        持久化用户目录（browser_data/user_<id>）里可能残留上一次登录的 unb，
+        所以传入 baseline（等待开始前的 Cookie 快照）时，要求 unb 是新出现的
+        或者会话类 Cookie（cookie2 / _m_h5_tk）已经变化，才算本次真的登上了。
+        """
+        try:
+            current = {c.get('name'): c.get('value') for c in context.cookies()}
+        except Exception as e:
+            logger.debug(f"【{self.pure_user_id}】读取浏览器 Cookie 失败: {e}")
+            return False
+        if not current.get('unb'):
+            return False
+        if baseline is None:
+            return True
+        if baseline.get('unb') != current.get('unb'):
+            return True
+        for key in ('cookie2', '_m_h5_tk'):
+            if current.get(key) and current.get(key) != baseline.get(key):
+                return True
+        return False
+
+    def _open_im_after_login(self, page) -> None:
+        """登录成功后打开闲鱼 IM 页，让 .goofish.com 的会话 Cookie 补齐。
+
+        人脸验证是在 passport 验证页完成的，unb 刚写入时 _m_h5_tk 等 Cookie
+        可能还不齐；参照 qr_login 的做法，访问一次 www.goofish.com/im 再收 Cookie。
+        """
+        try:
+            page.goto('https://www.goofish.com/im', wait_until='domcontentloaded', timeout=30000)
+            time.sleep(2)
+        except Exception as e:
+            logger.warning(f"【{self.pure_user_id}】登录成功后打开闲鱼 IM 页失败（不影响已拿到的Cookie）: {e}")
     
     def _check_login_error(self, page) -> tuple:
         """检测登录是否出现错误（如账密错误）
@@ -3768,6 +3807,14 @@ class XianyuSliderStealth:
                             max_wait_time = 450  # 最多等待7.5分钟
                             waited_time = 0
                             
+                            # 等待开始前快照一次 Cookie：持久化用户目录里可能残留上次登录
+                            # 的 unb，只有对比出本次新写入的会话才算验证成功
+                            baseline_cookies = {}
+                            try:
+                                baseline_cookies = {c.get('name'): c.get('value') for c in context.cookies()}
+                            except Exception as cookie_err:
+                                logger.debug(f"【{self.pure_user_id}】读取初始 Cookie 失败: {cookie_err}")
+                            
                             while waited_time < max_wait_time:
                                 time.sleep(check_interval)
                                 waited_time += check_interval
@@ -3858,14 +3905,18 @@ class XianyuSliderStealth:
                                 except Exception as e:
                                     logger.debug(f"【{self.pure_user_id}】滑块检测时出错: {e}")
                                 
-                                # 检查登录状态（通过页面元素）
+                                # 检查登录状态（页面元素 + Cookie 兜底）
                                 try:
                                     if self._check_login_success_by_element(page):
                                         logger.success(f"【{self.pure_user_id}】✅ 验证成功，登录状态已确认！")
                                         login_success = True
                                         break
-                                    else:
-                                        logger.info(f"【{self.pure_user_id}】等待验证中... (已等待{waited_time}秒/{max_wait_time}秒)")
+                                    if self._has_login_cookie(context, baseline_cookies):
+                                        logger.success(f"【{self.pure_user_id}】✅ 检测到登录 Cookie（unb），验证成功！")
+                                        login_success = True
+                                        self._open_im_after_login(page)
+                                        break
+                                    logger.info(f"【{self.pure_user_id}】等待验证中... (已等待{waited_time}秒/{max_wait_time}秒)")
                                 except Exception as e:
                                     logger.debug(f"【{self.pure_user_id}】检查登录状态时出错: {e}")
                             
