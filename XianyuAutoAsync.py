@@ -3148,6 +3148,9 @@ class XianyuLive:
             
             # 使用集成的 Playwright 登录方法（无需猴子补丁）
             from utils.xianyu_slider_stealth import XianyuSliderStealth
+            from utils.browser_mode import resolve_headless
+            # 容器/无桌面环境没有 X Server，有头启动会直接报错，自动回退无头
+            show_browser = not resolve_headless(show_browser)
             browser_mode = "有头" if show_browser else "无头"
             logger.info(f"【{self.cookie_id}】开始使用{browser_mode}浏览器进行密码登录刷新Cookie...")
             logger.info(f"【{self.cookie_id}】使用账号: {username}")

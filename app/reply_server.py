@@ -2268,6 +2268,10 @@ async def _execute_password_login(session_id: str, account_id: str, account: str
         
         # 导入 XianyuSliderStealth
         from utils.xianyu_slider_stealth import XianyuSliderStealth
+        from utils.browser_mode import resolve_headless
+        
+        # 无图形显示的环境（容器）没有 X Server，有头启动会直接报错，自动回退无头
+        show_browser = not resolve_headless(show_browser)
         
         # 创建 XianyuSliderStealth 实例
         slider_instance = XianyuSliderStealth(

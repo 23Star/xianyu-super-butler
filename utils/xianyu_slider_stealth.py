@@ -3073,6 +3073,10 @@ class XianyuSliderStealth:
                 logger.error(f"【{self.pure_user_id}】账号或密码不能为空")
                 return None
             
+            # 没有 X Server 的环境（容器）里强行有头启动会直接抛错，自动回退无头
+            from utils.browser_mode import resolve_headless
+            show_browser = not resolve_headless(show_browser)
+
             browser_mode = "有头" if show_browser else "无头"
             logger.info(f"【{self.pure_user_id}】开始{browser_mode}模式密码登录流程（使用Playwright）...")
             logger.info(f"【{self.pure_user_id}】账号: {account}")
