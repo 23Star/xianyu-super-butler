@@ -568,7 +568,7 @@ class XianyuSearcher:
                     pass  # slider_success 已经在上面设置
                 else:
                     # 普通滑块：使用 XianyuSliderStealth（同步API）
-                    from utils.xianyu_slider_stealth import XianyuSliderStealth
+                    from utils.xianyu_slider_stealth import XianyuSliderStealth, concurrency_manager
                     
                     # 创建滑块处理实例
                     slider_handler = XianyuSliderStealth(
@@ -592,6 +592,8 @@ class XianyuSearcher:
                     slider_handler.context = None
                     slider_handler.browser = None
                     slider_handler.playwright = None
+                    # 归还滑块并发槽位：实例在 __init__ 里占槽，不走 run()/close_browser()
+                    concurrency_manager.unregister_instance(slider_handler.user_id)
                 
                 if slider_success:
                     logger.success("✅ 滑块验证成功！")
@@ -612,6 +614,8 @@ class XianyuSearcher:
                         slider_handler.context = None
                         slider_handler.browser = None
                         slider_handler.playwright = None
+                        from utils.xianyu_slider_stealth import concurrency_manager
+                        concurrency_manager.unregister_instance(slider_handler.user_id)
                 except:
                     pass
                 

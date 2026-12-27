@@ -3980,6 +3980,10 @@ class XianyuSliderStealth:
             if password_login_slot_held:
                 password_login_slot_held = False
                 browser_limit.release_slot("密码登录")
+            # 归还滑块并发槽位：槽位在 __init__ 里占用，原本只有 close_browser()
+            # 会释放，而密码登录不走 run()，失败/早退一次就永久泄漏，
+            # 之后所有滑块任务都要等满 wait_timeout 再报「等待槽位超时」。
+            concurrency_manager.unregister_instance(self.user_id)
     
     def login_with_password_headful(self, account: str = None, password: str = None, show_browser: bool = False):
         """通过浏览器进行密码登录并获取Cookie (使用DrissionPage)
