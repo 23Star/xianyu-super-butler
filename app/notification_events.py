@@ -7,6 +7,8 @@
 import json
 from typing import Any, Dict, List, Optional
 
+from loguru import logger
+
 PRIORITY_ORDER = ("critical", "warning", "info")
 
 PRIORITY_LABELS = {
@@ -107,6 +109,8 @@ TOKEN_NOTIFICATION_EVENT_MAP = {
     "captcha_success_db_update_failed": "cookie_invalid",
     "captcha_success_auto_update": "login_success",
     "password_login_success": "login_success",
+    "relogin_required": "cookie_invalid",
+    "token_refresh_failed": "cookie_invalid",
     "instance_restart_failed": "instance_restart_failed",
 }
 
@@ -125,7 +129,12 @@ def get_priority_definitions() -> List[Dict[str, str]]:
 def resolve_event_type(notification_type: str) -> str:
     """把 Token/Cookie 类通知的内部类型映射为可订阅事件类型。"""
     key = (notification_type or "").strip()
-    return TOKEN_NOTIFICATION_EVENT_MAP.get(key, DEFAULT_EVENT_TYPE)
+    if key in TOKEN_NOTIFICATION_EVENT_MAP:
+        return TOKEN_NOTIFICATION_EVENT_MAP[key]
+    if key:
+        # 未登记类型会被归到默认事件；打警告，避免新增通知类型忘了登记时被静默误归类
+        logger.warning(f"通知类型 {key!r} 未登记到事件类型映射，按 {DEFAULT_EVENT_TYPE} 处理")
+    return DEFAULT_EVENT_TYPE
 
 
 def normalize_event_types(event_types: Any) -> Optional[List[str]]:
