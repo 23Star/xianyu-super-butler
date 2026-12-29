@@ -45,6 +45,37 @@ except ImportError:
 
 # 使用loguru日志库，与主程序保持一致
 
+# 关闭浏览器（context.close() / playwright.stop()）在极端情况下会卡死不返回
+# （浏览器进程已退出、驱动管道无响应），实测卡住 4 小时不返回——卡在这里的话
+# 后面的槽位归还原代码永远执行不到，全局唯一的滑块并发槽位从此 1/1 泄漏。
+# 所以把关闭动作放守护线程执行，最多等 CLOSE_BROWSER_TIMEOUT 秒，超时放弃等待。
+CLOSE_BROWSER_TIMEOUT = 20
+
+
+def cleanup_with_timeout(func: Callable, timeout: float = CLOSE_BROWSER_TIMEOUT):
+    """在守护线程里执行 func，最多等 timeout 秒。
+
+    返回 (finished, error)：
+    - 正常完成：(True, None)
+    - 抛出异常：(True, 异常对象)
+    - 超时未返回：(False, None)，守护线程被放弃，调用方继续往下走
+    """
+    done = threading.Event()
+    outcome = {}
+
+    def _runner():
+        try:
+            func()
+        except Exception as e:  # noqa: BLE001 - 交回调用侧记日志
+            outcome['error'] = e
+        finally:
+            done.set()
+
+    threading.Thread(target=_runner, name='browser-cleanup', daemon=True).start()
+    if not done.wait(timeout):
+        return False, None
+    return True, outcome.get('error')
+
 
 def find_chromium_executable() -> Optional[str]:
     """找出已安装的 Chromium 可执行文件路径。
@@ -3951,21 +3982,26 @@ class XianyuSliderStealth:
                     self.playwright = original_playwright
             
             finally:
-                # 关闭浏览器
-                try:
-                    context.close()
-                    playwright.stop()
+                # 关闭浏览器。context.close()/playwright.stop() 偶发卡死不返回
+                # （浏览器进程已退出、驱动管道无响应），一旦卡住，外层 finally
+                # 就永远执行不到——实测卡了 4 小时，三个账号的密码登录全被卡在
+                # 「等待槽位超时，当前活跃: 1/1」。所以放守护线程里执行、最多等
+                # CLOSE_BROWSER_TIMEOUT 秒，超时就放弃等待、继续往下归还槽位。
+                finished, error = cleanup_with_timeout(
+                    lambda: (context.close(), playwright.stop())
+                )
+                if not finished:
+                    logger.warning(
+                        f"【{self.pure_user_id}】⚠️ 关闭浏览器超时（{CLOSE_BROWSER_TIMEOUT}秒），"
+                        f"放弃等待并继续归还槽位"
+                    )
+                elif error is not None:
+                    logger.warning(f"【{self.pure_user_id}】关闭浏览器时出错: {error}")
+                else:
                     logger.info(f"【{self.pure_user_id}】浏览器已关闭，缓存已保存")
-                except Exception as e:
-                    logger.warning(f"【{self.pure_user_id}】关闭浏览器时出错: {e}")
-                    try:
-                        playwright.stop()
-                    except:
-                        pass
-                finally:
-                    if password_login_slot_held:
-                        password_login_slot_held = False
-                        browser_limit.release_slot("密码登录")
+                if password_login_slot_held:
+                    password_login_slot_held = False
+                    browser_limit.release_slot("密码登录")
         
         except Exception as e:
             logger.error(f"【{self.pure_user_id}】密码登录流程异常: {e}")
@@ -3980,6 +4016,10 @@ class XianyuSliderStealth:
             if password_login_slot_held:
                 password_login_slot_held = False
                 browser_limit.release_slot("密码登录")
+            # 归还滑块并发槽位：槽位在 __init__ 里占用，原本只有 close_browser()
+            # 会释放，而密码登录不走 run()，失败/早退一次就永久泄漏，
+            # 之后所有滑块任务都要等满 wait_timeout 再报「等待槽位超时」。
+            concurrency_manager.unregister_instance(self.user_id)
     
     def login_with_password_headful(self, account: str = None, password: str = None, show_browser: bool = False):
         """通过浏览器进行密码登录并获取Cookie (使用DrissionPage)
