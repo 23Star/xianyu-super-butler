@@ -15,6 +15,8 @@ import {
   X,
   Zap,
   Trash2,
+  Pin,
+  UserRoundX,
   UserRound,
 } from 'lucide-react';
 
@@ -33,6 +35,11 @@ import {
   batchCreateMessageFilters,
   batchDeleteMessageFilters,
   deleteMessageFilter,
+  createPersonalBlacklist,
+  getPersonalBlacklist,
+  getChatPreferences,
+  updateChatPreference,
+  getBuyerAvatar,
   getAccountDetails,
   getChatAccounts,
   getChatConversations,
@@ -47,6 +54,7 @@ import {
 } from '../services/api';
 import { confirmAction, notify } from '../services/feedback';
 import { EmptyState, Popover, SectionHeader } from './ui';
+import type { ChatPreference } from '../services/api';
 
 type View = 'messages' | 'filters';
 type MobilePane = 'list' | 'chat';
@@ -190,6 +198,10 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
   const [items, setItems] = useState<Item[]>([]);
   const [activeAccountId, setActiveAccountId] = useState('');
   const [conversations, setConversations] = useState<ChatConversation[]>([]);
+  const [preferences, setPreferences] = useState<Record<string, ChatPreference>>({});
+  const [showHiddenConversations, setShowHiddenConversations] = useState(false);
+  const [blockedBuyerIds, setBlockedBuyerIds] = useState<Set<string>>(new Set());
+  const avatarAttemptedRef = useRef(new Set<string>());
   // 按图片地址记录加载失败的头像，避免反复请求同一个取不到的外部地址
   const [failedAvatars, setFailedAvatars] = useState<Set<string>>(new Set());
   const [activeCid, setActiveCid] = useState('');
@@ -235,7 +247,7 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
   const [savingFilters, setSavingFilters] = useState(false);
 
   const activeAccount = accounts.find((account) => account.accountId === activeAccountId);
-  const activeConversation = conversations.find((conversation) => conversation.cid === activeCid);
+  const activeConversation = conversations.find((conversation) => conversation.cid === activeCid && !preferences[conversation.cid]?.hidden);
 
   const itemMap = useMemo(
     () => new Map(items.map((item) => [`${item.cookie_id}:${item.item_id}`, item])),
@@ -248,17 +260,18 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
 
   const visibleConversations = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase();
-    if (!normalized) return conversations;
     return conversations.filter((conversation) =>
+      !preferences[conversation.cid]?.hidden && (!normalized ||
       [
         conversation.otherUserName,
         conversation.otherUserId,
         conversation.itemTitle,
         conversation.itemId,
         conversation.lastMessageSummary,
-      ].some((value) => String(value || '').toLocaleLowerCase().includes(normalized))
-    );
-  }, [conversations, query]);
+      ].some((value) => String(value || '').toLocaleLowerCase().includes(normalized)))
+    ).sort((a, b) => Number(Boolean(preferences[b.cid]?.pinned)) - Number(Boolean(preferences[a.cid]?.pinned)));
+  }, [conversations, query, preferences]);
+  const hiddenConversationIds = Object.keys(preferences).filter(cid => preferences[cid]?.hidden);
 
   const selectedAllFilters = filters.length > 0
     && filters.every((filter) => selectedFilterIds.includes(filter.id));
@@ -315,6 +328,66 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
     }
   };
 
+  useEffect(() => {
+    if (!activeAccountId) return;
+    let cancelled = false;
+    setPreferences({});
+    setBlockedBuyerIds(new Set());
+    void Promise.all([getChatPreferences(activeAccountId), getPersonalBlacklist(activeAccountId)])
+      .then(([prefs, blocked]) => {
+        if (!cancelled) {
+          setPreferences(prefs);
+          setBlockedBuyerIds(new Set(blocked.filter(row => row.is_enabled && row.account_id === activeAccountId && !row.item_id).map(row => row.buyer_id)));
+        }
+      }).catch(() => { if (!cancelled) notify('加载会话设置失败', 'error'); });
+    return () => { cancelled = true; };
+  }, [activeAccountId]);
+
+  useEffect(() => {
+    if (!activeCid || !preferences[activeCid]?.hidden) return;
+    const next = conversations.find(row => !preferences[row.cid]?.hidden)?.cid || '';
+    activeCidRef.current = next;
+    setActiveCid(next);
+  }, [activeCid, conversations, preferences]);
+
+  useEffect(() => {
+    if (!activeAccountId) return;
+    let cancelled = false;
+    const missing = conversations.filter(row => !row.otherUserAvatar && /^\d+$/.test(row.otherUserId))
+      .filter(row => !avatarAttemptedRef.current.has(`${activeAccountId}:${row.otherUserId}`)).slice(0, 20);
+    void (async () => {
+      for (const row of missing) {
+        if (cancelled) break;
+        const key = `${activeAccountId}:${row.otherUserId}`;
+        avatarAttemptedRef.current.add(key);
+        try {
+          const url = await getBuyerAvatar(activeAccountId, row.otherUserId);
+          if (!cancelled && url) setConversations(current => current.map(item => item.otherUserId === row.otherUserId ? { ...item, otherUserAvatar: url } : item));
+        } catch { /* Keep the local placeholder. */ }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [activeAccountId, conversations]);
+
+  const changePreference = async (cid: string, change: Partial<ChatPreference>) => {
+    if (!activeAccountId) return;
+    try {
+      await updateChatPreference(activeAccountId, cid, change);
+      setPreferences(current => ({ ...current, [cid]: { pinned: false, hidden: false, ...current[cid], ...change } }));
+      if (change.hidden) { setActiveCid(''); activeCidRef.current = ''; }
+    } catch (error) { notify(`保存会话设置失败：${(error as Error).message}`, 'error'); }
+  };
+
+  const blockBuyer = async (conversation: ChatConversation) => {
+    if (!activeAccountId || blockedBuyerIds.has(conversation.otherUserId)) return;
+    if (!await confirmAction(`将“${conversation.otherUserName || conversation.otherUserId}”加入本系统发货黑名单？此操作不会在闲鱼拉黑买家。`)) return;
+    try {
+      await createPersonalBlacklist({ account_id: activeAccountId, buyer_id: conversation.otherUserId, buyer_nick: conversation.otherUserName, reason: '从消息中心添加' });
+      setBlockedBuyerIds(current => new Set(current).add(conversation.otherUserId));
+      notify('已加入发货黑名单', 'success');
+    } catch (error) { notify(`加入黑名单失败：${(error as Error).message}`, 'error'); }
+  };
+
   const loadConversations = async (silent = false) => {
     if (!activeAccountId) {
       setConversations([]);
@@ -325,9 +398,10 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
       const result = await getChatConversations(activeAccountId);
       const incoming = result.conversations || [];
       const currentCid = activeCidRef.current;
-      const nextCid = incoming.some((conversation) => conversation.cid === currentCid)
+      const available = incoming.filter((conversation) => !preferences[conversation.cid]?.hidden);
+      const nextCid = available.some((conversation) => conversation.cid === currentCid)
         ? currentCid
-        : incoming[0]?.cid || '';
+        : available[0]?.cid || '';
       const normalized = incoming.map((conversation) => {
         const isOpen = isActive
           && conversation.cid === nextCid
@@ -343,14 +417,17 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
           ? { ...conversation, unreadCount: 0 }
           : conversation;
       });
-      setConversations(normalized);
+      setConversations(normalized.map(row => {
+        const existing = conversations.find(item => item.otherUserId === row.otherUserId && item.otherUserAvatar);
+        return existing && !row.otherUserAvatar ? { ...row, otherUserAvatar: existing.otherUserAvatar } : row;
+      }));
       setActiveCid((current) => {
         // 用户已经选了会话就不要动它。会话列表是定时刷新的，一旦某次刷新
         // 因限流或数据不全而没带上当前会话，这里就会把用户强行切回第一条 ——
         // 表现为「点第二个及之后的对话，消息区一片空白」。
-        const next = current && incoming.some((conversation) => conversation.cid === current)
+        const next = current && available.some((conversation) => conversation.cid === current)
           ? current
-          : incoming[0]?.cid || '';
+          : available[0]?.cid || '';
         activeCidRef.current = next;
         return next;
       });
@@ -705,6 +782,20 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto">
+          {hiddenConversationIds.length > 0 && (
+            <div className="border-b border-[var(--border)] px-4 py-2">
+              <button type="button" className="text-xs text-[var(--text-muted)]" onClick={() => setShowHiddenConversations(current => !current)}>
+                {showHiddenConversations ? '收起隐藏会话' : `查看隐藏会话 (${hiddenConversationIds.length})`}
+              </button>
+              {showHiddenConversations && hiddenConversationIds.map(cid => {
+                const conversation = conversations.find(row => row.cid === cid);
+                return <div key={cid} className="mt-2 flex items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
+                  <span className="truncate">{conversation?.otherUserName || conversation?.otherUserId || cid}</span>
+                  <button type="button" className="shrink-0 text-[var(--brand)]" onClick={() => void changePreference(cid, { hidden: false })}>恢复</button>
+                </div>;
+              })}
+            </div>
+          )}
           {conversationsLoading && conversations.length === 0 && (
             <div className="flex justify-center py-16">
               <Loader2 className="h-6 w-6 animate-spin text-[#d6b600]" />
@@ -788,6 +879,12 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
                 {activeAccount?.connected ? '账号在线' : '账号离线'}
               </span>
             </header>
+
+            <div className="flex flex-wrap gap-2 border-b border-[var(--border)] px-4 py-2 text-xs">
+              <button type="button" onClick={() => void changePreference(activeConversation.cid, { pinned: !preferences[activeConversation.cid]?.pinned })} className="ios-btn-secondary flex items-center gap-1 rounded px-2 py-1"><Pin className="h-3 w-3" />{preferences[activeConversation.cid]?.pinned ? '取消置顶' : '置顶'}</button>
+              <button type="button" disabled={blockedBuyerIds.has(activeConversation.otherUserId)} onClick={() => void blockBuyer(activeConversation)} className="ios-btn-secondary flex items-center gap-1 rounded px-2 py-1 disabled:opacity-50"><UserRoundX className="h-3 w-3" />{blockedBuyerIds.has(activeConversation.otherUserId) ? '已列入发货黑名单' : '加入发货黑名单'}</button>
+              <button type="button" onClick={() => void (async () => { if (await confirmAction('从本系统隐藏此会话？闲鱼聊天记录不会删除，可在消息中心恢复。')) await changePreference(activeConversation.cid, { hidden: true }); })()} className="ios-btn-secondary flex items-center gap-1 rounded px-2 py-1"><Trash2 className="h-3 w-3" />隐藏会话</button>
+            </div>
 
             <div className="flex min-h-[84px] shrink-0 items-center gap-3 border-b border-[var(--border)] px-4 py-3 sm:min-h-[92px] sm:gap-4 sm:px-5">
               {normalizeImageUrl(activeConversation.itemImage || activeItem?.item_image) ? (
