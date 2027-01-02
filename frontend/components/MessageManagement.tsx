@@ -210,6 +210,13 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
   // 待发送图片：选文件或粘贴进来先预览，点发送时逐张发出去
   const [pendingImages, setPendingImages] = useState<PendingImage[]>([]);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
+  // 消息轮询每 10 秒都会 setMessages 一个新数组，不能每次数组变化都滚到底：
+  // 那样用户往上翻聊天记录时，停顿一会儿就会被强行拽回最新一条。只有切换会话、
+  // 或者本来就在底部又来了新消息时才跟随滚动。
+  const stickToMessageBottomRef = useRef(true);
+  const messagesConversationRef = useRef('');
+  const lastMessageKeyRef = useRef('');
   const searchInputRef = useRef<HTMLInputElement>(null);
   // 隐藏的 file input：图片按钮只是它的点击代理
   const imageInputRef = useRef<HTMLInputElement>(null);
@@ -440,8 +447,28 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
   }, [isActive, view, activeAccountId, activeCid]);
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+    const end = messagesEndRef.current;
+    if (!end) return;
+    const last = messages[messages.length - 1];
+    const lastKey = last
+      ? `${messages.length}|${last.messageId || ''}|${last.time}|${last.text || ''}`
+      : '0';
+    const previousKey = lastMessageKeyRef.current;
+    lastMessageKeyRef.current = lastKey;
+
+    if (messagesConversationRef.current !== activeCid) {
+      // 切换会话或首次打开：直接到底部，别用平滑动画慢慢滚
+      messagesConversationRef.current = activeCid;
+      stickToMessageBottomRef.current = true;
+      end.scrollIntoView({ behavior: 'auto' });
+      return;
+    }
+    // 轮询拿到的还是同一批消息：什么都不做，保住用户的滚动位置
+    if (lastKey === previousKey) return;
+    // 用户正在往上翻历史：新消息来了也不打断
+    if (!stickToMessageBottomRef.current) return;
+    end.scrollIntoView({ behavior: 'smooth' });
+  }, [messages, activeCid]);
 
   useEffect(() => {
     // Chromium 和部分密码管理器会无视 autocomplete="off"，把本站保存的
@@ -541,6 +568,8 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
       consumed.forEach((item) => URL.revokeObjectURL(item.url));
       setPendingImages(queued.slice(sentImages));
       setDraft('');
+      // 自己发的消息要把视图拉回底部（哪怕之前正在翻历史）
+      stickToMessageBottomRef.current = true;
       await Promise.all([loadMessages(true), loadConversations(true)]);
       if (failure) {
         notify(`文字已发送、图片已发 ${sentImages} 张，失败：${failure}`, 'error');
@@ -820,7 +849,17 @@ const MessageManagement: React.FC<MessageManagementProps> = ({ isActive = true }
               </span>
             </div>
 
-            <div className="min-h-0 flex-1 overflow-y-auto bg-[var(--app-bg)] px-4 py-6 sm:px-8">
+            <div
+              ref={messagesContainerRef}
+              onScroll={() => {
+                const container = messagesContainerRef.current;
+                // 移动端停在会话列表时该面板是 display:none，量不到高度就别记状态
+                if (!container || container.clientHeight === 0) return;
+                const distanceToBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
+                stickToMessageBottomRef.current = distanceToBottom <= 80;
+              }}
+              className="min-h-0 flex-1 overflow-y-auto bg-[var(--app-bg)] px-4 py-6 sm:px-8"
+            >
               {messagesLoading && messages.length === 0 ? (
                 <div className="flex h-full items-center justify-center">
                   <Loader2 className="h-6 w-6 animate-spin text-[#d6b600]" />
