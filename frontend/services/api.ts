@@ -1505,3 +1505,17 @@ export const createQuoteBook = async (file: File): Promise<{
 
 export const deleteQuoteBook = async (bookId: number): Promise<{ success: boolean }> =>
   del(`/api/logistics/quote-books/${bookId}`);
+
+// Conversation controls are local to this management installation.
+export type ChatPreference = { pinned: boolean; hidden: boolean };
+export const getChatPreferences = async (accountId: string): Promise<Record<string, ChatPreference>> => {
+  const response = await get<{ preferences: Record<string, ChatPreference> }>(`/chat/preferences/${encodeURIComponent(accountId)}`);
+  return response.preferences;
+};
+export const updateChatPreference = async (accountId: string, cid: string, change: Partial<ChatPreference>): Promise<void> => {
+  await put(`/chat/preferences/${encodeURIComponent(accountId)}/${encodeURIComponent(cid)}`, change);
+};
+export const getBuyerAvatar = async (accountId: string, buyerId: string): Promise<string> => {
+  const response = await get<{ url: string }>(`/chat/preferences/${encodeURIComponent(accountId)}/avatar/${encodeURIComponent(buyerId)}`);
+  return response.url || '';
+};
