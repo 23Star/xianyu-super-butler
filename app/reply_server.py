@@ -377,6 +377,8 @@ else:
     logger.warning("⚠️ 刮刮乐远程控制路由未注册")
 
 app.include_router(create_delivery_block_router(get_current_user, db_manager))
+from app.routers.chat_preferences import create_chat_preferences_router
+app.include_router(create_chat_preferences_router(get_current_user, db_manager))
 logger.info("已注册发货拦截规则路由")
 
 app.include_router(create_logistics_quote_router(get_current_user, db_manager))
